@@ -51,17 +51,17 @@ function groupFor(ifd, name) {
   if (ifd === "GPS") return "Location";
   if (/DateTime|OffsetTime|SubSecTime/.test(name)) return "Time";
   if (DEVICE.has(name)) return "Device";
-  if (DESCRIPTION.has(name)) return "Description";
+  if (DESCRIPTION.has(name)) return "Words";
   if (FINGERPRINTS.has(name)) return "Fingerprints";
   return "Settings";
 }
 
 const LABELS = {
-  XPTitle: "Title (Windows)",
-  XPComment: "Comment (Windows)",
-  XPAuthor: "Author (Windows)",
-  XPKeywords: "Keywords (Windows)",
-  XPSubject: "Subject (Windows)",
+  XPTitle: "Title",
+  XPComment: "Comments",
+  XPAuthor: "Authors",
+  XPKeywords: "Keywords",
+  XPSubject: "Subject",
   ImageUniqueID: "Image unique ID",
   MakerNote: "Maker note",
 };
@@ -192,6 +192,7 @@ export function exifEntries(obj, baseRef = {}) {
       entry({
         group: "Thumbnail",
         label: "Embedded thumbnail",
+        note: "Can show the picture as it was before it was cropped or edited. Safe to remove.",
         value: formatBytes(obj.thumbnail.length),
         picture: latin1Encode(obj.thumbnail),
         ref: { ...baseRef, exif: { thumbnail: true } },
@@ -228,17 +229,37 @@ export function writeExif(obj, entries) {
   return empty ? null : piexif.dump(next);
 }
 
-// Tags a person can add to a JPEG that has none of them yet.
+// Tags a person can add to a JPEG that has none of them yet. Title,
+// Subject and Keywords are the Windows fields that Explorer and most photo
+// apps show.
 export const ADDABLE_EXIF = [
+  { key: "Title", ifd: "0th", tag: 40091 },
+  { key: "Subject", ifd: "0th", tag: 40095 },
+  {
+    key: "Keywords",
+    ifd: "0th",
+    tag: 40094,
+    placeholder: "Separate with semicolons",
+  },
   { key: "Artist", ifd: "0th", tag: 315 },
   { key: "Copyright", ifd: "0th", tag: 33432 },
   { key: "Image description", ifd: "0th", tag: 270 },
   { key: "User comment", ifd: "Exif", tag: USER_COMMENT },
+  {
+    key: "Date taken",
+    ifd: "Exif",
+    tag: 36867,
+    placeholder: "YYYY:MM:DD HH:MM:SS",
+  },
+  { key: "Make", ifd: "0th", tag: 271 },
+  { key: "Model", ifd: "0th", tag: 272 },
+  { key: "Software", ifd: "0th", tag: 305 },
 ];
 
 export function newExifEntry({ key, ifd, tag }, baseRef = {}) {
+  const name = piexif.TAGS[ifd]?.[tag]?.name ?? key;
   return entry({
-    group: "Description",
+    group: groupFor(ifd, name),
     label: key,
     editable: true,
     added: true,

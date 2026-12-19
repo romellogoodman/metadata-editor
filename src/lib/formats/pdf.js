@@ -11,10 +11,10 @@ import {
 import { xmpLines } from "../xmp.js";
 
 const STANDARD = {
-  Title: ["Description", "Title"],
-  Author: ["Description", "Author"],
-  Subject: ["Description", "Subject"],
-  Keywords: ["Description", "Keywords"],
+  Title: ["Words", "Title"],
+  Author: ["Words", "Author"],
+  Subject: ["Words", "Subject"],
+  Keywords: ["Words", "Keywords"],
   Creator: ["Device", "Made with"],
   Producer: ["Device", "Converted by"],
   CreationDate: ["Time", "Created"],
@@ -73,7 +73,7 @@ export async function readPdf(u8) {
 
   for (const [name, obj] of info.entries()) {
     const key = name.decodeText();
-    const [group, label] = STANDARD[key] ?? ["Other", key];
+    const [group, label] = STANDARD[key] ?? ["Words", key];
     const { value, input = "text", readOnly } = readValue(doc, key, obj);
     entries.push(
       entry({
@@ -101,7 +101,7 @@ export async function readPdf(u8) {
     }
     entries.push(
       entry({
-        group: "XMP",
+        group: "Editing notes",
         label: "XMP",
         value,
         multiline: true,
@@ -134,10 +134,10 @@ export async function readPdf(u8) {
     entries.push(
       entry({
         group: "History",
-        label: "Saves",
-        value: `Saved ${saves} times. Earlier versions are still inside.`,
+        label: "Earlier versions",
+        value: `This file holds ${saves} saves of itself, one on top of another.`,
         removable: false,
-        note: "Download writes it out as a single version.",
+        note: "Downloading drops the earlier saves and keeps only the latest.",
         ref: {},
       })
     );
@@ -186,16 +186,10 @@ export const pdf = {
   read: readPdf,
   write: writePdf,
   freeKey: true,
-  addOptions(entries) {
-    const have = new Set(entries.filter((e) => !e.removed).map((e) => e.key));
-    return Object.keys(STANDARD)
-      .filter((k) => !have.has(k))
-      .map((k) => STANDARD[k][1]);
-  },
   create(label) {
     const key =
       Object.keys(STANDARD).find((k) => STANDARD[k][1] === label) ?? label;
-    const [group] = STANDARD[key] ?? ["Other"];
+    const [group] = STANDARD[key] ?? ["Words"];
     return entry({
       group,
       label,

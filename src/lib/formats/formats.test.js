@@ -226,3 +226,186 @@ describe("svg", () => {
     expect(text).not.toContain("<metadata");
   });
 });
+
+describe("custom fields", () => {
+  it("adds, reads back, edits and removes a custom JPEG field", async () => {
+    const u8 = jpegWithExif();
+    const first = await jpeg.write(u8, [
+      ...(await jpeg.read(u8)).entries,
+      { ...jpeg.create("Project code"), value: "Harbor 7" },
+      { ...jpeg.create("Title"), value: "Dusk" },
+    ]);
+    let { entries } = await jpeg.read(first);
+    const field = entries.find((e) => e.label === "Project code");
+    expect(field.value).toBe("Harbor 7");
+    expect(field.editable).toBe(true);
+    expect(entries.find((e) => e.label === "Title").value).toBe("Dusk");
+    expect(entries.some((e) => e.label === "XMP")).toBe(false);
+
+    const second = await jpeg.write(
+      first,
+      entries.map((e) => (e === field ? { ...e, value: "Harbor 8" } : e))
+    );
+    entries = (await jpeg.read(second)).entries;
+    expect(entries.find((e) => e.label === "Project code").value).toBe(
+      "Harbor 8"
+    );
+
+    const third = await jpeg.write(
+      second,
+      entries.map((e) => (e.ref.xmpCustom ? { ...e, removed: true } : e))
+    );
+    expect(
+      parseJpeg(third).segs.some(
+        (s) =>
+          s.marker === 0xe1 &&
+          latin1Decode(s.data).startsWith("http://ns.adobe.com/xap")
+      )
+    ).toBe(false);
+  });
+
+  it("keeps an existing XMP packet when adding a custom field", async () => {
+    const xmp = `<x:xmpmeta xmlns:x="adobe:ns:meta/"><rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#"><rdf:Description rdf:about="" xmlns:xmp="http://ns.adobe.com/xap/1.0/" xmp:CreatorTool="Lightroom"/></rdf:RDF></x:xmpmeta>`;
+    const body = concat([
+      latin1Encode("http://ns.adobe.com/xap/1.0/\0"),
+      latin1Encode(xmp),
+    ]);
+    const seg = concat([
+      new Uint8Array([
+        0xff,
+        0xe1,
+        (body.length + 2) >> 8,
+        (body.length + 2) & 0xff,
+      ]),
+      body,
+    ]);
+    const u8 = concat([BARE.subarray(0, 2), seg, BARE.subarray(2)]);
+    const { entries } = await jpeg.read(u8);
+    expect(entries.find((e) => e.label === "XMP").value).toContain("Lightroom");
+    const out = await jpeg.write(u8, [
+      ...entries,
+      { ...jpeg.create("Client"), value: "Port Authority" },
+    ]);
+    const again = (await jpeg.read(out)).entries;
+    expect(again.find((e) => e.label === "XMP").value).toContain("Lightroom");
+    expect(again.find((e) => e.label === "Client").value).toBe(
+      "Port Authority"
+    );
+  });
+
+  it("adds a custom SVG field into its metadata", async () => {
+    const u8 = latin1Encode(
+      `<svg xmlns="http://www.w3.org/2000/svg"><rect width="1" height="1"/></svg>`
+    );
+    const out = await svg.write(u8, [
+      { ...svg.create("Licence"), value: "CC BY" },
+    ]);
+    const { entries } = await svg.read(out);
+    expect(entries.map((e) => [e.label, e.value])).toEqual([
+      ["Licence", "CC BY"],
+    ]);
+    const removed = await svg.write(
+      out,
+      entries.map((e) => ({ ...e, removed: true }))
+    );
+    expect(latin1Decode(removed)).not.toContain("metadata");
+  });
+});
+
+describe("summary", () => {
+  it("says what a file gives away", async () => {
+    const { summarize } = await import("../summary.js");
+    const photo = (await jpeg.read(jpegWithExif())).entries;
+    const labels = summarize(photo, coordinates(photo)).map((l) => l.label);
+    expect(labels).toEqual(
+      expect.arrayContaining([
+        "Where it was made",
+        "Who made it",
+        "What made it",
+        "When it was made",
+      ])
+    );
+
+    const art = (
+      await png.read(tinyPng([textChunk("parameters", "a harbor, steps 30")]))
+    ).entries;
+    expect(summarize(art, null)[0].label).toBe(
+      "That it was made with an AI image tool"
+    );
+
+    const drawing = (
+      await svg.read(
+        latin1Encode(
+          `<svg xmlns="http://www.w3.org/2000/svg" xmlns:inkscape="http://www.inkscape.org/namespaces/inkscape" inkscape:export-filename="C:\\Users\\jo\\secret\\logo.png"/>`
+        )
+      )
+    ).entries;
+    const line = summarize(drawing, null)[0];
+    expect(line.detail).toContain("secret");
+
+    // Removing a field takes its line away.
+    expect(
+      summarize(
+        photo.map((e) => ({ ...e, removed: e.group === "Location" })),
+        null
+      ).some((l) => l.label === "Where it was made")
+    ).toBe(false);
+  });
+});
+
+describe("summary details", () => {
+  it("finds people and rights in SVG text, and prefers the creation date", async () => {
+    const { summarize } = await import("../summary.js");
+    const drawing = (
+      await svg.read(
+        latin1Encode(
+          `<svg xmlns="http://www.w3.org/2000/svg" xmlns:dc="http://purl.org/dc/elements/1.1/"><!-- Created with Inkscape by j.ortega on WORKSTATION-07 --><metadata><dc:creator>Jamie Ortega</dc:creator><dc:rights>Not for distribution</dc:rights></metadata></svg>`
+        )
+      )
+    ).entries;
+    const lines = summarize(drawing, null);
+    expect(lines.find((l) => l.label === "Who made it").detail).toBe(
+      "Jamie Ortega"
+    );
+    expect(
+      lines.find((l) => l.label === "Notes about who may use it").detail
+    ).toBe("Not for distribution");
+
+    const doc = await PDFDocument.create();
+    doc.addPage();
+    doc.setCreationDate(new Date("2023-11-02T09:14:00"));
+    doc.setModificationDate(new Date("2026-12-19T16:04:00"));
+    const pdfLines = summarize(
+      (await pdf.read(await doc.save())).entries,
+      null
+    );
+    expect(
+      pdfLines.find((l) => l.label === "When it was made").detail
+    ).toContain("2023-11-02");
+  });
+});
+
+describe("message in a bottle", () => {
+  it("leaves a message and sender that read back into the Message section", async () => {
+    const { placeEntry } = await import("../entries.js");
+    for (const [format, u8] of [
+      [jpeg, BARE],
+      [png, tinyPng()],
+    ]) {
+      const out = await format.write(u8, [
+        {
+          ...format.create("Message"),
+          value: "If you find this, the harbor\nwas quiet that night.",
+        },
+        { ...format.create("Sender"), value: "R." },
+      ]);
+      const entries = (await format.read(out)).entries.map(placeEntry);
+      const message = entries.find((e) => e.label === "Message");
+      expect(message.value).toBe(
+        "If you find this, the harbor\nwas quiet that night."
+      );
+      expect(message.group).toBe("Message");
+      expect(entries.find((e) => e.label === "Sender").group).toBe("Message");
+    }
+  });
+});

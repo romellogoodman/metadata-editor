@@ -15,11 +15,12 @@ src/
   App.scss                # all styles, BEM, tokens at the top (from postervg)
   components/
     EntryRow.jsx          # one metadata field: label, input or value, revert/remove
-    AddField.jsx          # add-a-field form at the bottom of the panel
+    AddField.jsx          # "Leave something inside": Message, Sender, any named field
     Surface.jsx           # red text overlay of everything still carried
   lib/
     bytes.js              # latin1/utf8, concat, crc32, inflate, sniffing
-    entries.js            # entry() factory, isChanged, GROUPS (order + notes)
+    entries.js            # entry() factory, isChanged, GROUPS, MESSAGE_FIELDS, placeEntry
+    summary.js            # "It gives away": plain lines from the entries still present
     exif.js               # piexifjs wrapper shared by JPEG and PNG eXIf
     xmp.js                # readable lines from XMP packets and IPTC blocks
     formats/
@@ -36,8 +37,9 @@ format's own locator (segment index, chunk index, info key, EXIF ifd+tag).
 Removal is a flag until download, so everything can be put back.
 
 **Format:** `{ id, label, test(u8, file), read(u8) -> { entries, facts?,
-dims?, readOnly? }, write(u8, entries) -> Uint8Array, addOptions(entries),
-create(key), freeKey? }`. `write` re-parses the original bytes and applies
+dims?, readOnly? }, write(u8, entries) -> Uint8Array, create(key), freeKey? }`.
+`create` turns any name into a field the format can store; there are no
+per-format lists of fields to add, only Message, Sender and the person's own. `write` re-parses the original bytes and applies
 entries to them: untouched parts stay byte-for-byte identical (a test
 checks this for JPEG).
 
@@ -46,6 +48,9 @@ into blob URLs (`image`) and revokes them when the next file opens.
 
 **pdf-lib** loads lazily on the first PDF. Always load with
 `updateMetadata: false`, or pdf-lib stamps its own Producer and dates.
+
+**Layout:** one sidebar on the left (scrolling body with an always-visible
+scrollbar, actions pinned in its footer); the file fills the rest.
 
 ## Conventions
 

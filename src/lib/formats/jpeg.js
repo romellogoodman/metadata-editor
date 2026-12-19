@@ -17,7 +17,14 @@ import {
   newExifEntry,
   writeExif,
 } from "../exif.js";
-import { iptcLines, xmpLines } from "../xmp.js";
+import {
+  customLabel,
+  customName,
+  iptcLines,
+  setXmpCustom,
+  xmpCustomFields,
+  xmpLines,
+} from "../xmp.js";
 
 const XMP_NS = "http://ns.adobe.com/xap/1.0/\0";
 const XMP_EXT = "http://ns.adobe.com/xmp/extension/\0";
@@ -152,6 +159,24 @@ function iccName(segs) {
   return "";
 }
 
+function mainXmp(segs, indexes) {
+  const i = indexes.find((j) => startsWith(segs[j].data, XMP_NS));
+  return i == null ? "" : looseDecode(segs[i].data.subarray(XMP_NS.length));
+}
+
+function customEntry(name, value = "", added = false) {
+  return entry({
+    group: "Words",
+    label: customLabel(name),
+    key: name,
+    value,
+    editable: true,
+    added,
+    multiline: value.length > 60,
+    ref: { xmpCustom: name },
+  });
+}
+
 export async function readJpeg(u8) {
   const { segs, trailing } = parseJpeg(u8);
   const entries = [];
@@ -166,7 +191,7 @@ export async function readJpeg(u8) {
       } catch {
         entries.push(
           entry({
-            group: "Other",
+            group: "Other data",
             label: "Unreadable EXIF",
             value: formatBytes(s.raw.length),
             ref: { segs: [i] },
@@ -177,7 +202,7 @@ export async function readJpeg(u8) {
       const value = looseDecode(s.data).replace(/\0+$/, "");
       entries.push(
         entry({
-          group: "Description",
+          group: "Words",
           label: "Comment",
           value,
           editable: true,
@@ -189,9 +214,10 @@ export async function readJpeg(u8) {
       const lines = iptcLines(s.data.subarray(14));
       entries.push(
         entry({
-          group: "IPTC",
+          group: "Captions and credits",
           label: "IPTC",
-          value: lines.join("\n") || formatBytes(s.raw.length),
+          value:
+            lines.join("\n") || `Empty block, ${formatBytes(s.raw.length)}`,
           multiline: true,
           ref: { segs: [i] },
         })
@@ -199,7 +225,7 @@ export async function readJpeg(u8) {
     } else if (kind === "app") {
       entries.push(
         entry({
-          group: "Other",
+          group: "Other data",
           label: `APP${s.marker - 0xe0} block`,
           value: formatBytes(s.raw.length),
           ref: { segs: [i] },
@@ -211,21 +237,25 @@ export async function readJpeg(u8) {
   });
 
   if (grouped.xmp.length) {
-    const text = grouped.xmp
-      .filter((i) => startsWith(segs[i].data, XMP_NS))
-      .map((i) => looseDecode(segs[i].data.subarray(XMP_NS.length)))
-      .join("");
+    const text = mainXmp(segs, grouped.xmp);
     const lines = xmpLines(text);
-    const size = grouped.xmp.reduce((n, i) => n + segs[i].raw.length, 0);
-    entries.push(
-      entry({
-        group: "XMP",
-        label: "XMP",
-        value: lines.join("\n") || formatBytes(size),
-        multiline: true,
-        ref: { segs: grouped.xmp },
-      })
-    );
+    const custom = xmpCustomFields(text);
+    for (const { name, value } of custom) {
+      entries.push(customEntry(name, value));
+    }
+    // Only show the block itself when it holds more than custom fields.
+    if (lines.length || !custom.length) {
+      const size = grouped.xmp.reduce((n, i) => n + segs[i].raw.length, 0);
+      entries.push(
+        entry({
+          group: "Editing notes",
+          label: "XMP",
+          value: lines.join("\n") || formatBytes(size),
+          multiline: true,
+          ref: { segs: grouped.xmp, xmpBlock: true },
+        })
+      );
+    }
   }
   if (grouped.icc.length) {
     const name = iccName(grouped.icc.map((i) => segs[i]));
@@ -254,6 +284,7 @@ export async function readJpeg(u8) {
       entry({
         group: "After the end",
         label: "Index of extra images",
+        note: "Points to the pictures after the end. Safe to remove with them.",
         value: "Points to the pictures stored after this one",
         ref: { segs: grouped.mpf },
       })
@@ -264,6 +295,7 @@ export async function readJpeg(u8) {
       entry({
         group: "After the end",
         label: isJpeg(trailing) ? "Another image" : "Trailing bytes",
+        note: "Some apps leave a second picture or a note here. The file opens fine without it, so it is safe to remove.",
         value: formatBytes(trailing.length),
         picture: sniffImageType(trailing) ? trailing : null,
         ref: { trailing: true },
@@ -305,9 +337,39 @@ export async function writeJpeg(u8, entries) {
     }
   }
 
+  // XMP: rewritten when a custom field changed. The rest of the packet is
+  // kept unless the person removed the XMP block.
+  const custom = entries.filter((e) => e.ref?.xmpCustom);
+  let newXmp = null;
+  if (custom.some(isChanged)) {
+    const xmpIdx = segs.findIndex(
+      (s) => kindOf(s) === "xmp" && startsWith(s.data, XMP_NS)
+    );
+    const block = entries.find((e) => e.ref?.xmpBlock);
+    // With no XMP entry shown, the packet held only custom fields.
+    const base =
+      xmpIdx >= 0 && block && !block.removed ? mainXmp(segs, [xmpIdx]) : null;
+    const fields = custom
+      .filter((e) => !e.removed)
+      .map((e) => ({ name: e.key, value: e.value }));
+    const xml = fields.length || base ? setXmpCustom(base, fields) : null;
+    const seg = xml
+      ? segment(0xe1, concat([latin1Encode(XMP_NS), utf8Encode(xml)]))
+      : null;
+    if (xmpIdx >= 0 && !block?.removed) {
+      if (seg) out[xmpIdx] = seg;
+      else drop.add(xmpIdx);
+    } else {
+      newXmp = seg;
+    }
+  }
+
   const kept = out.filter((_, i) => !drop.has(i));
-  // New EXIF goes right after JFIF; new comments before the image tables.
-  if (newExif) kept.splice(segs[0]?.marker === 0xe0 ? 1 : 0, 0, newExif);
+  // New EXIF goes right after JFIF, new XMP after that; new comments
+  // before the image tables.
+  const head = segs[0]?.marker === 0xe0 ? 1 : 0;
+  if (newXmp) kept.splice(head, 0, newXmp);
+  if (newExif) kept.splice(head, 0, newExif);
   if (added.length) {
     const at = kept.findIndex(
       (raw) => !(raw[1] >= 0xe0 && raw[1] <= 0xef) && raw[1] !== COM
@@ -328,29 +390,18 @@ export const jpeg = {
   test: (u8) => isJpeg(u8),
   read: readJpeg,
   write: writeJpeg,
-  addOptions(entries) {
-    const present = new Set(
-      entries
-        .filter((e) => e.ref?.exif && !e.removed)
-        .map((e) => `${e.ref.exif.ifd}:${e.ref.exif.tag}`)
-    );
-    return [
-      ...ADDABLE_EXIF.filter((o) => !present.has(`${o.ifd}:${o.tag}`)).map(
-        (o) => o.key
-      ),
-      "Comment",
-    ];
-  },
+  freeKey: true,
   create(key) {
     if (key === "Comment") {
       return entry({
-        group: "Description",
+        group: "Words",
         label: "Comment",
         editable: true,
         added: true,
         ref: { newCom: true },
       });
     }
-    return newExifEntry(ADDABLE_EXIF.find((o) => o.key === key));
+    const exif = ADDABLE_EXIF.find((o) => o.key === key);
+    return exif ? newExifEntry(exif) : customEntry(customName(key), "", true);
   },
 };

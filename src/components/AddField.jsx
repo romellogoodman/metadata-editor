@@ -1,68 +1,114 @@
 import { useState } from "react";
 
-const OTHER = "__other";
+// A message in a bottle: a message and a sender, then any field a person
+// wants to name. Whatever is added travels inside the file, unseen.
+export default function AddField({ options, onAdd }) {
+  const [values, setValues] = useState({});
+  const [customName, setCustomName] = useState("");
+  const [customValue, setCustomValue] = useState("");
 
-export default function AddField({ options, freeKey, onAdd }) {
-  const [picked, setPicked] = useState("");
-  const [custom, setCustom] = useState("");
-  const [value, setValue] = useState("");
+  const set = (key, v) => setValues((vs) => ({ ...vs, [key]: v }));
 
-  // Options shrink as fields are added; fall back to the first still offered.
-  const key =
-    picked === OTHER || options.includes(picked)
-      ? picked
-      : (options[0] ?? (freeKey ? OTHER : ""));
-  const name = key === OTHER ? custom.trim() : key;
-
-  if (!options.length && !freeKey) return null;
-
-  function submit(ev) {
+  function addOption(ev, key) {
     ev.preventDefault();
-    if (!name) return;
-    onAdd(name, value);
-    setValue("");
-    setCustom("");
+    const value = values[key] ?? "";
+    if (!value.trim()) return;
+    onAdd(key, value);
+    set(key, "");
+  }
+
+  function addCustom(ev) {
+    ev.preventDefault();
+    if (!customName.trim()) return;
+    onAdd(customName.trim(), customValue);
+    setCustomName("");
+    setCustomValue("");
   }
 
   return (
-    <form className="add" onSubmit={submit}>
-      <div className="panel__label">Add a field</div>
-      <label className="sidebar__field">
-        <span className="sidebar__field-label">Field</span>
-        <select
-          className="sidebar__select"
-          value={key}
-          onChange={(ev) => setPicked(ev.target.value)}
-        >
-          {options.map((o) => (
-            <option key={o} value={o}>
-              {o}
-            </option>
-          ))}
-          {freeKey && <option value={OTHER}>Other…</option>}
-        </select>
-      </label>
-      {key === OTHER && (
-        <label className="sidebar__field">
-          <span className="sidebar__field-label">Name</span>
-          <input
-            className="sidebar__field-input"
-            value={custom}
-            onChange={(ev) => setCustom(ev.target.value)}
-          />
-        </label>
-      )}
-      <label className="sidebar__field">
-        <span className="sidebar__field-label">Value</span>
-        <input
-          className="sidebar__field-input"
-          value={value}
-          onChange={(ev) => setValue(ev.target.value)}
-        />
-      </label>
-      <button className="sidebar__button" disabled={!name}>
-        Add
-      </button>
-    </form>
+    <section className="group add">
+      <h2 className="group__name">Leave something inside</h2>
+      <p className="group__note">
+        It travels with the file, out of sight, to whoever opens it next.
+      </p>
+      <ul className="group__list">
+        {options.map((o) => {
+          const value = values[o.key] ?? "";
+          const id = `add-${o.key}`;
+          return (
+            <li className="entry" key={o.key}>
+              <form
+                className="add__row"
+                onSubmit={(ev) => addOption(ev, o.key)}
+              >
+                <label className="entry__label" htmlFor={id}>
+                  {o.key}
+                </label>
+                <div className="add__line">
+                  {o.multiline ? (
+                    <textarea
+                      id={id}
+                      className="entry__input entry__input--area"
+                      rows={3}
+                      placeholder={o.placeholder}
+                      value={value}
+                      onChange={(ev) => set(o.key, ev.target.value)}
+                      onKeyDown={(ev) => {
+                        // Enter leaves it; Shift+Enter starts a new line.
+                        if (ev.key === "Enter" && !ev.shiftKey)
+                          addOption(ev, o.key);
+                      }}
+                    />
+                  ) : (
+                    <input
+                      id={id}
+                      className="entry__input"
+                      placeholder={o.placeholder}
+                      value={value}
+                      onChange={(ev) => set(o.key, ev.target.value)}
+                    />
+                  )}
+                  <button
+                    className="add__button"
+                    aria-label={`Leave ${o.key}`}
+                    disabled={!value.trim()}
+                  >
+                    Leave
+                  </button>
+                </div>
+              </form>
+            </li>
+          );
+        })}
+        <li className="entry">
+          <form className="add__row" onSubmit={addCustom}>
+            <span className="entry__label">Anything else</span>
+            <input
+              className="entry__input"
+              placeholder="Give it a name"
+              aria-label="Name of your own field"
+              value={customName}
+              onChange={(ev) => setCustomName(ev.target.value)}
+            />
+            <div className="add__line">
+              <input
+                className="entry__input"
+                placeholder="And what it holds"
+                aria-label="What your own field holds"
+                value={customValue}
+                onChange={(ev) => setCustomValue(ev.target.value)}
+              />
+              <button
+                className="add__button"
+                aria-label="Leave your own field"
+                disabled={!customName.trim()}
+              >
+                Leave
+              </button>
+            </div>
+          </form>
+        </li>
+      </ul>
+    </section>
   );
 }

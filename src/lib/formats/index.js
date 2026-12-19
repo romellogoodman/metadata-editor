@@ -11,7 +11,6 @@ const unknown = {
   test: () => true,
   read: async () => ({ entries: [] }),
   write: async (u8) => u8,
-  addOptions: () => [],
 };
 
 const FORMATS = [jpeg, png, pdf, svg, unknown];

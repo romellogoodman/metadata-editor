@@ -42,6 +42,7 @@ export function xmpLines(xml) {
         lines.push(`${humanize(attr.localName)}: ${attr.value.trim()}`);
     }
     for (const child of Array.from(d.children)) {
+      if (child.namespaceURI === CUSTOM_NS) continue;
       const text = leafText(child);
       if (text) lines.push(`${humanize(child.localName)}: ${text}`);
       else if (child.children.length) {
@@ -124,4 +125,61 @@ export function iptcLines(data) {
     p = q + size + (size % 2);
   }
   return lines;
+}
+
+// Custom fields a person adds live in their own XMP (and SVG metadata)
+// namespace, so they read back as editable fields and stay apart from
+// everything else.
+export const CUSTOM_NS = "http://ns.metadata-editor.app/custom/1.0/";
+export const CUSTOM_PREFIX = "custom";
+
+// A field name as an XML element name: "Project code" -> "Project_code".
+export function customName(label) {
+  const name = label.trim().replace(/[^A-Za-z0-9_.-]+/g, "_");
+  return /^[A-Za-z_]/.test(name) ? name : `_${name}`;
+}
+
+export const customLabel = (name) => name.replace(/^_/, "").replace(/_/g, " ");
+
+const XMP_SKELETON = `<?xpacket begin="\uFEFF" id="W5M0MpCehiHzreSzNTczkc9d"?><x:xmpmeta xmlns:x="adobe:ns:meta/"><rdf:RDF xmlns:rdf="${RDF}"><rdf:Description rdf:about=""/></rdf:RDF></x:xmpmeta><?xpacket end="w"?>`;
+
+function parseXmp(xml) {
+  const doc = new DOMParser().parseFromString(
+    (xml || XMP_SKELETON).replace(/^[^<]*/, ""),
+    "application/xml"
+  );
+  if (doc.getElementsByTagName("parsererror").length) return null;
+  return doc;
+}
+
+export function xmpCustomFields(xml) {
+  const doc = parseXmp(xml);
+  if (!doc) return [];
+  return Array.from(doc.getElementsByTagNameNS(CUSTOM_NS, "*")).map((el) => ({
+    name: el.localName,
+    value: el.textContent,
+  }));
+}
+
+// Returns `xml` (or a fresh packet) with its custom fields replaced by
+// `fields` ([{ name, value }]).
+export function setXmpCustom(xml, fields) {
+  let doc = parseXmp(xml);
+  if (!doc) doc = parseXmp(null);
+  Array.from(doc.getElementsByTagNameNS(CUSTOM_NS, "*")).forEach((el) =>
+    el.remove()
+  );
+  let desc = doc.getElementsByTagNameNS(RDF, "Description")[0];
+  if (!desc) {
+    const rdf = doc.getElementsByTagNameNS(RDF, "RDF")[0];
+    desc = doc.createElementNS(RDF, "rdf:Description");
+    desc.setAttributeNS(RDF, "rdf:about", "");
+    rdf.appendChild(desc);
+  }
+  for (const { name, value } of fields) {
+    const el = doc.createElementNS(CUSTOM_NS, `${CUSTOM_PREFIX}:${name}`);
+    el.textContent = value;
+    desc.appendChild(el);
+  }
+  return new XMLSerializer().serializeToString(doc);
 }

@@ -105,14 +105,14 @@ async function readText({ type, data }) {
 
 function textGroup(key) {
   const k = key.toLowerCase();
-  if (k.includes("xmp")) return "XMP";
+  if (k.includes("xmp")) return "Editing notes";
   if (k.includes("time") || k.includes("date")) return "Time";
   if (k === "software" || k === "source") return "Device";
-  if (k.startsWith("raw profile")) return "Other";
+  if (k.startsWith("raw profile")) return "Other data";
   // AI image tools write their prompts and settings here.
   if (k === "parameters" || k === "prompt" || k === "workflow")
     return "Settings";
-  return "Description";
+  return "Words";
 }
 
 export async function readPng(u8) {
@@ -138,7 +138,7 @@ export async function readPng(u8) {
     if (c.type === "tEXt" || c.type === "zTXt" || c.type === "iTXt") {
       const { key, text } = await readText(c);
       const group = textGroup(key);
-      if (group === "XMP") {
+      if (group === "Editing notes") {
         const lines = xmpLines(text);
         entries.push(
           entry({
@@ -169,7 +169,7 @@ export async function readPng(u8) {
       } catch {
         entries.push(
           entry({
-            group: "Other",
+            group: "Other data",
             label: "Unreadable EXIF",
             value: formatBytes(c.raw.length),
             ref,
@@ -214,7 +214,7 @@ export async function readPng(u8) {
     } else if (/^[a-z]/.test(c.type) && !DRAWING.has(c.type)) {
       entries.push(
         entry({
-          group: "Other",
+          group: "Other data",
           label: `${c.type} chunk`,
           value: formatBytes(c.raw.length),
           ref,
@@ -231,6 +231,7 @@ export async function readPng(u8) {
       entry({
         group: "After the end",
         label: image ? "Another image" : "Trailing bytes",
+        note: "Some apps leave a second picture or a note here. The file opens fine without it, so it is safe to remove.",
         value:
           formatBytes(trailing.length) + (image || !peek ? "" : `: ${peek}`),
         picture: image ? trailing : null,
@@ -273,17 +274,6 @@ export async function writePng(u8, entries) {
   return concat(out);
 }
 
-const SUGGESTED = [
-  "Title",
-  "Author",
-  "Description",
-  "Copyright",
-  "Comment",
-  "Source",
-  "Disclaimer",
-  "Warning",
-];
-
 export const png = {
   id: "png",
   label: "PNG image",
@@ -291,10 +281,6 @@ export const png = {
   read: readPng,
   write: writePng,
   freeKey: true,
-  addOptions(entries) {
-    const have = new Set(entries.filter((e) => !e.removed).map((e) => e.key));
-    return SUGGESTED.filter((k) => !have.has(k));
-  },
   create(key) {
     return entry({
       group: textGroup(key),

@@ -1,5 +1,6 @@
 import { entry, isChanged } from "../entries.js";
 import { utf8Decode, utf8Encode } from "../bytes.js";
+import { CUSTOM_NS, CUSTOM_PREFIX, customLabel, customName } from "../xmp.js";
 
 const SVG_NS = "http://www.w3.org/2000/svg";
 
@@ -51,7 +52,7 @@ function editorTraces(doc) {
       const editor =
         editorFor(attr.namespaceURI) ||
         (attr.prefix === "xmlns" ? editorFor(attr.value) : null);
-      if (editor) add(editor, { el, attr: attr.name });
+      if (editor) add(editor, { el, attr: attr.name, value: attr.value });
     }
   }
   return traces;
@@ -59,6 +60,35 @@ function editorTraces(doc) {
 
 const direct = (root, tag) =>
   Array.from(root.children).find((c) => c.localName === tag);
+
+function customEntry(name, value = "", added = false) {
+  return entry({
+    group: "Words",
+    label: customLabel(name),
+    key: name,
+    value,
+    editable: true,
+    added,
+    multiline: value.length > 60,
+    ref: { svgCustom: name },
+  });
+}
+
+// What the traces say, so a file path or name left behind is visible.
+function traceLines(items) {
+  const lines = items
+    .filter((t) => t.attr && !t.attr.startsWith("xmlns"))
+    .map((t) => `${t.attr.replace(/^[^:]+:/, "")}: ${t.value}`);
+  const elements = items.filter((t) => !t.attr).length;
+  if (elements)
+    lines.push(
+      `${elements} settings ${elements === 1 ? "element" : "elements"}`
+    );
+  return (
+    lines.slice(0, 12).join("\n") +
+    (lines.length > 12 ? `\n…and ${lines.length - 12} more` : "")
+  );
+}
 
 export async function readSvg(u8) {
   const doc = parse(u8);
@@ -71,7 +101,7 @@ export async function readSvg(u8) {
       const value = el.textContent.trim();
       entries.push(
         entry({
-          group: "Description",
+          group: "Words",
           label: tag === "title" ? "Title" : "Description",
           value,
           editable: true,
@@ -81,14 +111,22 @@ export async function readSvg(u8) {
       );
     }
   }
+  for (const el of Array.from(doc.getElementsByTagNameNS(CUSTOM_NS, "*"))) {
+    entries.push(customEntry(el.localName, el.textContent));
+  }
   Array.from(doc.getElementsByTagNameNS(SVG_NS, "metadata")).forEach(
     (el, index) => {
-      const lines = Array.from(el.getElementsByTagName("*"))
+      const own = Array.from(el.getElementsByTagName("*")).filter(
+        (c) => c.namespaceURI !== CUSTOM_NS
+      );
+      // A block that holds only custom fields isn't shown on its own.
+      if (!own.length && el.children.length) return;
+      const lines = own
         .filter((c) => !c.children.length && c.textContent.trim())
         .map((c) => `${c.localName}: ${c.textContent.trim()}`);
       entries.push(
         entry({
-          group: "XMP",
+          group: "Editing notes",
           label: "Metadata block",
           value: lines.join("\n") || "Empty",
           multiline: true,
@@ -101,7 +139,7 @@ export async function readSvg(u8) {
     const value = c.data.trim();
     entries.push(
       entry({
-        group: "Description",
+        group: "Words",
         label: "Comment",
         value,
         editable: true,
@@ -113,9 +151,10 @@ export async function readSvg(u8) {
   for (const [name, items] of editorTraces(doc)) {
     entries.push(
       entry({
-        group: "Editor",
+        group: "Drawing program",
         label: name,
-        value: `${items.length} traces`,
+        value: traceLines(items),
+        multiline: true,
         ref: { editor: name },
       })
     );
@@ -161,32 +200,50 @@ export async function writeSvg(u8, entries) {
       }
     }
   }
+  writeCustom(doc, entries);
   return utf8Encode(new XMLSerializer().serializeToString(doc));
+}
+
+// Custom fields go in a <metadata> element, one child each.
+function writeCustom(doc, entries) {
+  const custom = entries.filter((e) => e.ref?.svgCustom);
+  if (!custom.some(isChanged)) return;
+  const root = doc.documentElement;
+  Array.from(doc.getElementsByTagNameNS(CUSTOM_NS, "*")).forEach((el) =>
+    el.remove()
+  );
+  const fields = custom.filter((e) => !e.removed);
+  let meta = doc.getElementsByTagNameNS(SVG_NS, "metadata")[0];
+  if (!meta && fields.length) {
+    meta = doc.createElementNS(SVG_NS, "metadata");
+    const after = direct(root, "desc") || direct(root, "title");
+    root.insertBefore(meta, after ? after.nextSibling : root.firstChild);
+  }
+  for (const e of fields) {
+    const el = doc.createElementNS(CUSTOM_NS, `${CUSTOM_PREFIX}:${e.key}`);
+    el.textContent = e.value;
+    meta.appendChild(el);
+  }
+  if (meta && !meta.childNodes.length) meta.remove();
 }
 
 export const svg = {
   id: "svg",
   label: "SVG drawing",
+  freeKey: true,
   test: isSvg,
   read: readSvg,
   write: writeSvg,
-  addOptions(entries) {
-    const have = new Set(
-      entries
-        .filter((e) => !e.removed && (e.ref?.el || e.ref?.newEl))
-        .map((e) => e.label)
-    );
-    return ["Title", "Description", "Comment"].filter(
-      (k) => k === "Comment" || !have.has(k)
-    );
-  },
   create(key) {
+    if (!["Title", "Description", "Comment"].includes(key)) {
+      return customEntry(customName(key), "", true);
+    }
     const ref =
       key === "Comment"
         ? { newComment: true }
         : { newEl: key === "Title" ? "title" : "desc" };
     return entry({
-      group: "Description",
+      group: "Words",
       label: key,
       editable: true,
       added: true,

@@ -23,9 +23,12 @@ Nothing is uploaded: files are read and rewritten in the browser.
 - **SVG**: title, description, `<metadata>`, comments, and attributes
   left by Inkscape, Illustrator, Sketch, Affinity and Figma
 
-Text fields can be edited; anything can be removed; common fields can be
-added. **Surface** (`S`) sets everything the file still carries over it,
-and it clears as you strip.
+Text fields can be edited and anything can be removed. You can also leave
+something inside: a **message** and its **sender**, or any field you name,
+stored in whatever place each format keeps its own text (XMP for JPEG, text
+chunks for PNG, document info for PDF, `<metadata>` for SVG). **Write them over the
+picture** (`S`) writes everything the file still carries across it, and it clears as
+you remove things.
 
 ## Quick start
 

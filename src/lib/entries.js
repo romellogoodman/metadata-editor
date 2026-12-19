@@ -8,7 +8,7 @@ export function entry(fields) {
   const value = fields.value ?? "";
   return {
     id: `e${++counter}`,
-    group: "Other",
+    group: "Other data",
     label: "",
     editable: false,
     removable: true,
@@ -26,11 +26,35 @@ export const isChanged = (e) => e.added || e.removed || e.value !== e.original;
 
 export const isPresent = (e) => !e.removed;
 
+// The two fields offered to everyone: a message in a bottle.
+export const MESSAGE_FIELDS = [
+  {
+    key: "Message",
+    multiline: true,
+    placeholder: "Something for whoever finds it",
+  },
+  { key: "Sender", placeholder: "Who it's from" },
+];
+
+const MESSAGE_KEYS = new Set(MESSAGE_FIELDS.map((f) => f.key.toLowerCase()));
+
+// Messages and senders read back into their own section, wherever the
+// format stored them.
+export function placeEntry(e) {
+  if (!MESSAGE_KEYS.has(e.label.toLowerCase())) return e;
+  return {
+    ...e,
+    group: "Message",
+    multiline: e.label.toLowerCase() === "message",
+  };
+}
+
 // Groups in display order, each with the line shown under its name.
 export const GROUPS = [
+  ["Message", "Left inside it for whoever opens it next."],
   ["Location", "Where it was made."],
   ["Time", "When it was made, and when it changed."],
-  ["Description", "Names and words left inside it."],
+  ["Words", "Names and words left inside it."],
   ["Device", "What made it."],
   ["Settings", "How it was made."],
   ["Thumbnail", "A smaller copy of itself, sometimes from before an edit."],
@@ -38,11 +62,11 @@ export const GROUPS = [
   ["Fingerprints", "IDs that tie this file to its copies."],
   ["History", "Earlier saves of this file."],
   ["Content credentials", "A signed record of how it was made."],
-  ["XMP", "Notes from editing software, often with its history."],
-  ["IPTC", "Captions and credits for newsrooms and archives."],
+  ["Editing notes", "Notes from editing software, often with its history."],
+  ["Captions and credits", "Captions and credits for newsrooms and archives."],
   ["Color", "How its colors should look. Removing it can change them."],
-  ["Editor", "Traces of the program it was drawn in."],
-  ["Other", "Data this tool can name but not read."],
+  ["Drawing program", "Traces of the program it was drawn in."],
+  ["Other data", "Data this tool can name but not read."],
 ];
 
 export function groupEntries(entries) {
