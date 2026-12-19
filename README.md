@@ -1,4 +1,4 @@
-# metadata-editor-tool
+# Metadata Editor
 
 A browser tool for the things files carry out of sight.
 
