@@ -298,7 +298,7 @@ export default function App() {
       <aside className="editor__sidebar sidebar">
         <div className="sidebar__scroll" ref={scroller}>
           <div className="sidebar__section">
-            <h1 className="sidebar__title">Metadata Editor</h1>
+            <h1 className="sidebar__title">Undertext</h1>
             {!doc && (
               <p className="sidebar__intro">
                 A photograph remembers where it was taken. A document remembers
