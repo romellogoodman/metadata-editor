@@ -17,9 +17,15 @@ Nothing is uploaded: files are read and rewritten in the browser.
 - **PNG**: text chunks (including AI-generation prompts), eXIf,
   timestamps, pixel density, color profile, content credentials, unknown
   chunks, and bytes after the end
+- **WebP**: EXIF, XMP, the color profile, content credentials, unknown
+  chunks, and bytes after the end
+- **HEIC and AVIF**: EXIF and XMP, to read only. These can't be rewritten
+  here; export a JPEG and open that. Most browsers other than Safari can't
+  show a HEIC, so it opens as a blank sheet
 - **PDF**: document info (title, author, subject, keywords, creating
-  app, converter, dates, custom keys), XMP, the document ID, and earlier
-  saves still inside the file
+  app, converter, dates, custom keys), XMP, notes on single pages and pictures,
+  private app data, the document ID, and earlier saves still inside the file.
+  Metadata inside photos placed on a page is not listed
 - **SVG**: title, description, `<metadata>`, comments, and attributes
   left by Inkscape, Illustrator, Sketch, Affinity and Figma
 
@@ -28,7 +34,21 @@ something inside: a **message** and its **sender**, or any field you name,
 stored in whatever place each format keeps its own text (XMP for JPEG, text
 chunks for PNG, document info for PDF, `<metadata>` for SVG). **Write them over the
 picture** (`S`) writes everything the file still carries across it, and it clears as
-you remove things.
+you remove things. That view can be saved as a picture.
+
+## Clearing a file
+
+- **Remove everything**, **Remove location**, or **Keep only credit** (who
+  made it and who owns it). Each keeps the tag that says which way up a
+  picture goes, since dropping it can turn a photo on its side; it can still
+  be removed by hand
+- Copies get a new name: `photo-clean.jpg`, or `photo-edited.jpg` when
+  nothing was removed
+- Each copy is opened again and searched for what was removed, including
+  inside compressed parts of a PDF or PNG, and the sidebar says what it found
+
+Open several files, or a folder, to clear them together and download one zip.
+Files that can't be read or rewritten are listed with the reason and left out.
 
 ## Quick start
 

@@ -5,6 +5,8 @@ import { entry } from "../entries.js";
 import {
   countOccurrences,
   formatBytes,
+  inflateLoose,
+  latin1Decode,
   looseDecode,
   startsWith,
 } from "../bytes.js";
@@ -64,6 +66,103 @@ function pageCount(doc) {
   }
 }
 
+// Everything the document still points to, starting from its trailer.
+function reachable(doc) {
+  const { PDFRef, PDFDict, PDFArray, PDFStream } = lib;
+  const { Root, Info, Encrypt, ID } = doc.context.trailerInfo;
+  const seen = new Set();
+  const stack = [Root, Info, Encrypt, ID];
+  while (stack.length) {
+    const obj = stack.pop();
+    if (obj instanceof PDFRef) {
+      if (seen.has(obj)) continue;
+      seen.add(obj);
+      stack.push(doc.context.lookup(obj));
+    } else if (obj instanceof PDFDict) stack.push(...obj.values());
+    else if (obj instanceof PDFArray) stack.push(...obj.asArray());
+    else if (obj instanceof PDFStream) stack.push(obj.dict);
+  }
+  return seen;
+}
+
+// pdf-lib writes out every object it knows, linked or not. Deleting a link
+// alone would leave the removed data in the file, so drop what's unlinked.
+function sweep(doc) {
+  const seen = reachable(doc);
+  for (const [ref] of doc.context.enumerateIndirectObjects())
+    if (!seen.has(ref)) doc.context.delete(ref);
+}
+
+// Pages, images and fonts can carry notes of their own, apart from the
+// document's. Returns [{ kind, key, dict }].
+function nestedNotes(doc) {
+  const { PDFDict, PDFStream, PDFName } = lib;
+  const seen = reachable(doc);
+  const out = [];
+  for (const [ref, obj] of doc.context.enumerateIndirectObjects()) {
+    if (!seen.has(ref)) continue;
+    const dict = obj instanceof PDFStream ? obj.dict : obj;
+    if (!(dict instanceof PDFDict)) continue;
+    const is = (key, name) => dict.get(PDFName.of(key)) === PDFName.of(name);
+    if (dict.has(PDFName.of("PieceInfo")))
+      out.push({ kind: "app", key: "PieceInfo", dict });
+    if (dict !== doc.catalog && dict.has(PDFName.of("Metadata"))) {
+      const kind = is("Type", "Page")
+        ? "page"
+        : is("Subtype", "Image")
+          ? "image"
+          : "other";
+      out.push({ kind, key: "Metadata", dict });
+    }
+  }
+  return out;
+}
+
+const NESTED = {
+  page: { group: "Editing notes", label: "Notes on pages" },
+  image: { group: "Editing notes", label: "Notes on pictures" },
+  other: { group: "Editing notes", label: "Notes on other parts" },
+  app: {
+    group: "Drawing program",
+    label: "Private app data",
+    note: "Working data an app kept for itself. The pages look the same without it, but the app may not be able to edit them as before.",
+  },
+};
+
+function streamText(stream) {
+  try {
+    return looseDecode(lib.decodePDFRawStream(stream).decode());
+  } catch {
+    return "";
+  }
+}
+
+function nestedEntries(doc, removable) {
+  const { PDFName, PDFDict, PDFRawStream } = lib;
+  const byKind = new Map();
+  for (const n of nestedNotes(doc)) {
+    if (!byKind.has(n.kind)) byKind.set(n.kind, []);
+    byKind.get(n.kind).push(n);
+  }
+  return [...byKind].map(([kind, notes]) => {
+    const lines = new Set();
+    for (const { key, dict } of notes) {
+      const v = dict.lookup(PDFName.of(key));
+      if (v instanceof PDFRawStream)
+        xmpLines(streamText(v)).forEach((l) => lines.add(l));
+      else if (kind === "app" && v instanceof PDFDict)
+        v.keys().forEach((k) => lines.add(k.decodeText()));
+    }
+    return entry({
+      ...NESTED[kind],
+      value: [...lines].join("\n") || `Found in ${notes.length} places`,
+      multiline: true,
+      removable,
+      ref: { nested: kind },
+    });
+  });
+}
+
 export async function readPdf(u8) {
   const doc = await load(u8);
   const { PDFName, PDFRawStream, PDFArray, decodePDFRawStream } = lib;
@@ -111,6 +210,8 @@ export async function readPdf(u8) {
     );
   }
 
+  entries.push(...nestedEntries(doc, !encrypted));
+
   const id = doc.context.trailerInfo.ID;
   if (id instanceof PDFArray) {
     const value = id
@@ -150,6 +251,9 @@ export async function readPdf(u8) {
       ...(encrypted ? [["Locked", "Encrypted, read only"]] : []),
     ],
     readOnly: encrypted,
+    readOnlyNote: encrypted
+      ? "This PDF is encrypted, so it can be read here but not rewritten."
+      : null,
   };
 }
 
@@ -176,7 +280,51 @@ export async function writePdf(u8, entries) {
       doc.context.trailerInfo.ID = undefined;
     }
   }
-  return doc.save();
+  const nested = new Set(
+    entries.filter((e) => e.ref?.nested && e.removed).map((e) => e.ref.nested)
+  );
+  for (const { kind, key, dict } of nestedNotes(doc))
+    if (nested.has(kind)) dict.delete(PDFName.of(key));
+  if (!info.entries().length) doc.context.trailerInfo.Info = undefined;
+  sweep(doc);
+  return doc.save({ addDefaultPage: false, updateFieldAppearances: false });
+}
+
+// PDF strings can be written as hex or with escapes; read both plainly.
+function plainStrings(s) {
+  const hex = s.replace(/<([0-9A-Fa-f\s]{8,})>/g, (_, h) =>
+    h
+      .replace(/\s/g, "")
+      .replace(/../g, (b) => String.fromCharCode(parseInt(b, 16)))
+  );
+  return hex
+    .replace(/\\([0-7]{1,3})/g, (_, o) =>
+      String.fromCharCode(parseInt(o, 8) & 0xff)
+    )
+    .replace(/\\([()\\])/g, "$1");
+}
+
+// Every place text can sit, for checking a file after it is written: the
+// raw bytes and each compressed stream opened up. Scans the bytes instead of
+// asking pdf-lib, which wouldn't show data that nothing links to.
+export async function textsPdf(u8) {
+  const raw = latin1Decode(u8);
+  const out = [raw, plainStrings(raw)];
+  const re = /stream\r?\n/g;
+  let m;
+  while ((m = re.exec(raw))) {
+    const start = m.index + m[0].length;
+    if (raw.slice(m.index - 3, m.index) === "end") continue;
+    const end = raw.indexOf("endstream", start);
+    if (end < 0) break;
+    re.lastIndex = end + 9;
+    const head = raw.slice(Math.max(0, m.index - 400), m.index);
+    const dict = head.slice(head.lastIndexOf(" obj") + 1);
+    if (/\/Subtype\s*\/Image/.test(dict)) continue; // Pixels, not text.
+    const text = latin1Decode(await inflateLoose(u8.subarray(start, end)));
+    if (text) out.push(text, plainStrings(text));
+  }
+  return out;
 }
 
 export const pdf = {
@@ -185,6 +333,7 @@ export const pdf = {
   test: isPdf,
   read: readPdf,
   write: writePdf,
+  texts: textsPdf,
   freeKey: true,
   create(label) {
     const key =

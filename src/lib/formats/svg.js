@@ -90,6 +90,15 @@ function traceLines(items) {
   );
 }
 
+// Inkscape wraps names as creator > Agent > title. Name the line after the
+// part that says what it is.
+function lineName(el, block) {
+  for (let p = el; p && p !== block; p = p.parentElement)
+    if (/^(creator|rights|publisher|contributor)$/.test(p.localName))
+      return p.localName;
+  return el.localName;
+}
+
 export async function readSvg(u8) {
   const doc = parse(u8);
   const root = doc.documentElement;
@@ -123,7 +132,7 @@ export async function readSvg(u8) {
       if (!own.length && el.children.length) return;
       const lines = own
         .filter((c) => !c.children.length && c.textContent.trim())
-        .map((c) => `${c.localName}: ${c.textContent.trim()}`);
+        .map((c) => `${lineName(c, el)}: ${c.textContent.trim()}`);
       entries.push(
         entry({
           group: "Editing notes",

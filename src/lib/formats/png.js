@@ -274,12 +274,29 @@ export async function writePng(u8, entries) {
   return concat(out);
 }
 
+// Every place text can sit, for checking a file after it is written:
+// the raw bytes, and compressed text opened up.
+export async function textsPng(u8) {
+  const { chunks } = parseChunks(u8);
+  const out = [latin1Decode(u8)];
+  for (const { type, data } of chunks) {
+    if (type !== "zTXt" && type !== "iTXt") continue;
+    try {
+      out.push(latin1Decode(utf8Encode((await readText({ type, data })).text)));
+    } catch {
+      // Damaged text chunk: the raw bytes are still searched.
+    }
+  }
+  return out;
+}
+
 export const png = {
   id: "png",
   label: "PNG image",
   test: isPng,
   read: readPng,
   write: writePng,
+  texts: textsPng,
   freeKey: true,
   create(key) {
     return entry({

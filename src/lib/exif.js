@@ -16,6 +16,7 @@ const IFDS = ["0th", "Exif", "GPS", "Interop"];
 const POINTERS = new Set([34665, 34853, 40965]);
 const ASCII = "Ascii";
 const USER_COMMENT = 37510;
+const ORIENTATION = 274;
 const XP_TAGS = new Set([40091, 40092, 40093, 40094, 40095]);
 
 const DEVICE = new Set([
@@ -174,8 +175,15 @@ export function exifEntries(obj, baseRef = {}) {
       const name = info?.name ?? `Tag ${tag}`;
       const raw = obj[ifd][key];
       const { value, editable = false } = formatTag(ifd, tag, info?.type, raw);
+      // Removing it would turn the picture on its side, so clearing
+      // everything leaves it. It can still be removed by hand.
+      const turns = ifd === "0th" && tag === ORIENTATION && raw > 1 && raw <= 8;
       out.push(
         entry({
+          ...(turns && {
+            keep: true,
+            note: "Tells apps which way up to show the picture. It says nothing about you, so it stays unless you remove it here.",
+          }),
           group: groupFor(ifd, name),
           label: LABELS[name] ?? humanize(name),
           value,
@@ -206,7 +214,12 @@ export function exifEntries(obj, baseRef = {}) {
 // string, or null when nothing is left to carry.
 export function writeExif(obj, entries) {
   const next = JSON.parse(JSON.stringify(obj));
-  for (const ifd of [...IFDS, "1st"]) next[ifd] ||= {};
+  for (const ifd of [...IFDS, "1st"]) {
+    next[ifd] ||= {};
+    // piexif writes its own pointers between blocks; old ones would point
+    // at nothing and keep an empty block alive.
+    for (const tag of POINTERS) delete next[ifd][tag];
+  }
   for (const e of entries) {
     const { ifd, tag, thumbnail } = e.ref.exif;
     if (thumbnail) {

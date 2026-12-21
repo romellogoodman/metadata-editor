@@ -68,6 +68,25 @@ export async function inflate(u8) {
   return new Uint8Array(await new Response(stream).arrayBuffer());
 }
 
+// Like inflate, but keeps whatever came out before an error. PDF streams
+// often have a stray line break after the compressed data.
+export async function inflateLoose(u8) {
+  const reader = new Response(u8).body
+    .pipeThrough(new DecompressionStream("deflate"))
+    .getReader();
+  const parts = [];
+  try {
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      parts.push(value);
+    }
+  } catch {
+    // Not compressed, or bytes after the end: keep what there is.
+  }
+  return concat(parts);
+}
+
 let CRC_TABLE;
 export function crc32(u8) {
   if (!CRC_TABLE) {
@@ -93,5 +112,6 @@ export function formatBytes(n) {
 export function sniffImageType(u8) {
   if (startsWith(u8, [0xff, 0xd8, 0xff])) return "image/jpeg";
   if (startsWith(u8, [0x89, 0x50, 0x4e, 0x47])) return "image/png";
+  if (startsWith(u8, "RIFF") && startsWith(u8, "WEBP", 8)) return "image/webp";
   return null;
 }

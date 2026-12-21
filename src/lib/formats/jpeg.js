@@ -18,7 +18,7 @@ import {
   writeExif,
 } from "../exif.js";
 import {
-  customLabel,
+  customEntry,
   customName,
   iptcLines,
   setXmpCustom,
@@ -162,19 +162,6 @@ function iccName(segs) {
 function mainXmp(segs, indexes) {
   const i = indexes.find((j) => startsWith(segs[j].data, XMP_NS));
   return i == null ? "" : looseDecode(segs[i].data.subarray(XMP_NS.length));
-}
-
-function customEntry(name, value = "", added = false) {
-  return entry({
-    group: "Words",
-    label: customLabel(name),
-    key: name,
-    value,
-    editable: true,
-    added,
-    multiline: value.length > 60,
-    ref: { xmpCustom: name },
-  });
 }
 
 export async function readJpeg(u8) {

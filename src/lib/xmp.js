@@ -1,7 +1,7 @@
 // Readable lines out of an XMP packet and an IPTC block. Read-only: these
 // blocks are offered whole for removal, not edited field by field.
 
-import { humanize } from "./entries.js";
+import { entry, humanize, isChanged } from "./entries.js";
 import { looseDecode } from "./bytes.js";
 
 const RDF = "http://www.w3.org/1999/02/22-rdf-syntax-ns#";
@@ -141,6 +141,19 @@ export function customName(label) {
 
 export const customLabel = (name) => name.replace(/^_/, "").replace(/_/g, " ");
 
+export function customEntry(name, value = "", added = false) {
+  return entry({
+    group: "Words",
+    label: customLabel(name),
+    key: name,
+    value,
+    editable: true,
+    added,
+    multiline: value.length > 60,
+    ref: { xmpCustom: name },
+  });
+}
+
 const XMP_SKELETON = `<?xpacket begin="\uFEFF" id="W5M0MpCehiHzreSzNTczkc9d"?><x:xmpmeta xmlns:x="adobe:ns:meta/"><rdf:RDF xmlns:rdf="${RDF}"><rdf:Description rdf:about=""/></rdf:RDF></x:xmpmeta><?xpacket end="w"?>`;
 
 function parseXmp(xml) {
@@ -182,4 +195,18 @@ export function setXmpCustom(xml, fields) {
     desc.appendChild(el);
   }
   return new XMLSerializer().serializeToString(doc);
+}
+
+// Applies the person's edits to a whole packet. Returns the same text when
+// nothing changed, or null when there is nothing left to carry. Entries with
+// `ref.xmpBlock` stand for the packet, `ref.xmpCustom` for custom fields.
+export function editXmp(xml, entries) {
+  const block = entries.find((e) => e.ref?.xmpBlock);
+  const custom = entries.filter((e) => e.ref?.xmpCustom);
+  if (!block?.removed && !custom.some(isChanged)) return xml;
+  const base = block && !block.removed ? xml : null;
+  const fields = custom
+    .filter((e) => !e.removed)
+    .map((e) => ({ name: e.key, value: e.value }));
+  return fields.length || base ? setXmpCustom(base, fields) : null;
 }
